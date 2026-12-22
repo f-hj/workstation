@@ -4,10 +4,31 @@
 #   - Debian stable (slim)
 #   - build-essential, git, gh, ripgrep and friends
 #   - Go (latest stable), Node.js (latest) + yarn
+#   - git 2.54+ built from source, for the commit trailer hook
 #   - opencode v2 (https://opencode.ai/v2) running as an HTTP server
 #
 # Every "latest" is resolved at build time so a rebuild refreshes the toolchain.
 # Pin with --build-arg NODE_VERSION=v24.20.0 GO_VERSION=go1.27.1 OPENCODE_VERSION=2.0.12
+
+# ---------------------------------------------------------------------------
+# git from source: hooks defined in config need git 2.54+, Debian stable has
+# 2.47. Pinned because git 3.0 changes defaults for new repositories.
+# ---------------------------------------------------------------------------
+FROM debian:stable-slim AS git-build
+ARG GIT_VERSION=2.56.1
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends \
+        build-essential ca-certificates curl xz-utils \
+        libcurl4-gnutls-dev libexpat1-dev libpcre2-dev libssl-dev zlib1g-dev; \
+    BASE="https://mirrors.edge.kernel.org/pub/software/scm/git"; \
+    curl -fsSL "${BASE}/git-${GIT_VERSION}.tar.xz" -o /tmp/git.tar.xz; \
+    curl -fsSL "${BASE}/sha256sums.asc" | grep " git-${GIT_VERSION}.tar.xz\$" | sed 's# .*# /tmp/git.tar.xz#' | sha256sum -c -; \
+    mkdir /tmp/git; \
+    tar -xJf /tmp/git.tar.xz -C /tmp/git --strip-components=1; \
+    make -C /tmp/git -j"$(nproc)" prefix=/usr/local sysconfdir=/etc DESTDIR=/out \
+        CFLAGS=-O2 INSTALL_STRIP=-s USE_LIBPCRE2=1 NO_RUST=1 NO_TCLTK=1 NO_GETTEXT=1 \
+        NO_INSTALL_HARDLINKS=1 install
 
 FROM debian:stable-slim
 
@@ -255,8 +276,30 @@ COPY --chmod=0755 scripts/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.
 COPY --chmod=0755 scripts/git-credential-github-file /usr/local/bin/git-credential-github-file
 COPY --chmod=0755 scripts/drone-wrapper /usr/local/bin/drone
 
+# ---------------------------------------------------------------------------
+# Commit trailers: opencode version, model and cost on every agent commit
+# ---------------------------------------------------------------------------
+COPY --from=git-build /out/usr/local/ /usr/local/
+COPY --chmod=0755 scripts/workstation-commit-trailers /usr/local/bin/workstation-commit-trailers
+RUN set -eux; \
+    # Debian's git ignores the hook config, so /usr/bin/git must not run it.
+    dpkg-divert --local --rename --divert /usr/bin/git.distrib --add /usr/bin/git; \
+    ln -s /usr/local/bin/git /usr/bin/git; \
+    git config --system hook.commit-trailers.command /usr/local/bin/workstation-commit-trailers; \
+    git config --system --add hook.commit-trailers.event prepare-commit-msg; \
+    git config --system --add hook.commit-trailers.event commit-msg
+
 USER ${USERNAME}
 WORKDIR /workspace
+
+# Fail the build if an agent commit does not get its trailers.
+RUN set -eux; \
+    repo="$(mktemp -d)"; \
+    git init -q "${repo}"; \
+    OPENCODE_SESSION_ID=ses_build git -C "${repo}" -c user.name=build -c user.email=build@localhost \
+        commit -q --no-verify --allow-empty -m test; \
+    git -C "${repo}" log -1 --format=%B | tee /dev/stderr | grep -E '^Opencode-Version: 2\.'; \
+    rm -rf "${repo}"
 
 ENV HOME=/home/${USERNAME} \
     # opencode server

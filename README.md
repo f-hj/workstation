@@ -11,7 +11,7 @@ development toolchain, published to GitHub Container Registry together with a He
 ## What is inside the image
 
 - Debian `stable-slim`, non-root user `dev` (uid 1000) with passwordless `sudo`
-- `build-essential`, cmake, pkg-config, libssl-dev, git, git-lfs, ripgrep, fd, fzf, jq
+- `build-essential`, cmake, pkg-config, libssl-dev, git (2.54+, built from source), git-lfs, ripgrep, fd, fzf, jq
 - GitHub CLI (`gh`), Drone CI CLI (`drone`), Docker CLI with buildx and compose
 - Helm, Argo CD CLI (`argocd`), Scaleway CLI (`scw`)
 - Python 3 with `uv` and `uvx`
@@ -107,6 +107,38 @@ those 0600 files (just as it can read opencode's own `auth.json`). Scrubbing
 keeps secrets out of casual `env` dumps and out of inherited environments; it is
 not a sandbox. The files live on the home PVC, so they persist across restarts
 and are refreshed from the environment on every start.
+
+## Commit trailers
+
+Every commit made from an opencode agent shell gets three trailers:
+
+```
+Opencode-Version: 2.6.7
+Opencode-Model: openrouter/anthropic/claude-sonnet-4.5
+Opencode-Cost: 0.1350 USD
+```
+
+A git hook (`scripts/workstation-commit-trailers`, registered in `/etc/gitconfig`)
+writes them. It finds the session through the `OPENCODE_SESSION_ID` opencode sets in
+agent shells, then reads the values from opencode's binary and database. The model is
+not involved, and `Opencode-*` trailers it writes itself are replaced.
+
+- **Cost** is the session's running total, subagents included, when the commit is made.
+  It leaves out the step that runs `git commit`, which opencode records afterwards. Do
+  not add up commits of one session: each total includes the previous ones.
+- **Not stamped:** commits made outside an agent shell (ssh), and commits replayed by
+  `git rebase` or `git cherry-pick`, which keep the trailers they had.
+- **`unknown`** means the value could not be read, for example after an opencode
+  release changed its database schema. The commit still goes through.
+
+`--no-verify`, a repository's `core.hooksPath` (husky), unsetting the session variable
+and editing the message do not avoid the trailers. This is not a security boundary: the
+agent runs as the same user with passwordless `sudo`, so it can still turn the hook off
+on purpose (`git -c hook.commit-trailers.enabled=false`, `GIT_CONFIG_NOSYSTEM=1`) or
+create commits through the GitHub API. To enforce the trailers, also check for them on
+the server, in a required CI job or a GitHub ruleset.
+
+The hook needs git 2.54+, so the image builds its own (`--build-arg GIT_VERSION=2.56.1`).
 
 ## MCP servers and other extra configuration
 
@@ -433,6 +465,7 @@ Dockerfile                          image definition
 scripts/docker-entrypoint.sh        secrets to files, config generation, git/GitHub setup, env scrub, opencode serve
 scripts/git-credential-github-file  git credential helper reading the stored GitHub token
 scripts/drone-wrapper               drone CLI wrapper loading DRONE_SERVER/DRONE_TOKEN from a file
+scripts/workstation-commit-trailers git hook stamping agent commits with opencode version, model and cost
 charts/opencode/                    Helm chart
 .github/workflows/release.yml       build, push image (amd64+arm64) and chart to GHCR
 ```
