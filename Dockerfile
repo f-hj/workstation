@@ -184,7 +184,7 @@ RUN set -eux; \
     opencode --version
 
 # ---------------------------------------------------------------------------
-# uv (Python package manager) and the Drone CI CLI, latest releases
+# uv (Python package manager), Drone CI and Woodpecker CI CLIs, latest releases
 # ---------------------------------------------------------------------------
 RUN set -eux; \
     case "${TARGETARCH}" in \
@@ -204,7 +204,16 @@ RUN set -eux; \
         | tar -xz -C /tmp drone; \
     install -D -m 0755 /tmp/drone /usr/local/libexec/drone; \
     rm -f /tmp/drone; \
-    /usr/local/libexec/drone --version
+    /usr/local/libexec/drone --version; \
+    # woodpecker-cli; /usr/local/bin/woodpecker-cli is a wrapper
+    # (scripts/woodpecker-wrapper) that loads its server and token from a file.
+    WP_BASE="https://github.com/woodpecker-ci/woodpecker/releases/latest/download"; \
+    curl -fsSL "${WP_BASE}/woodpecker-cli_linux_${TARGETARCH}.tar.gz" -o /tmp/woodpecker.tar.gz; \
+    curl -fsSL "${WP_BASE}/checksums.txt" | grep " woodpecker-cli_linux_${TARGETARCH}.tar.gz\$" | sed 's# .*# /tmp/woodpecker.tar.gz#' | sha256sum -c -; \
+    tar -xzf /tmp/woodpecker.tar.gz -C /tmp woodpecker-cli; \
+    install -D -m 0755 /tmp/woodpecker-cli /usr/local/libexec/woodpecker-cli; \
+    rm -f /tmp/woodpecker.tar.gz /tmp/woodpecker-cli; \
+    /usr/local/libexec/woodpecker-cli --version
 
 # ---------------------------------------------------------------------------
 # Helm, Argo CD CLI, Scaleway CLI (latest releases, checksum-verified)
@@ -254,6 +263,7 @@ RUN set -eux; \
 COPY --chmod=0755 scripts/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 COPY --chmod=0755 scripts/git-credential-github-file /usr/local/bin/git-credential-github-file
 COPY --chmod=0755 scripts/drone-wrapper /usr/local/bin/drone
+COPY --chmod=0755 scripts/woodpecker-wrapper /usr/local/bin/woodpecker-cli
 
 USER ${USERNAME}
 WORKDIR /workspace
@@ -273,10 +283,11 @@ EXPOSE 4096 2222
 # Persist these two paths:
 #   /workspace     your repositories
 #   /home/dev      opencode sessions/auth, Go module cache, npm/yarn/uv caches,
-#                  gh and drone config, shell history. The entrypoint seeds
+#                  gh, drone and woodpecker config, shell history. The entrypoint seeds
 #                  dotfiles from /etc/skel when the home volume starts empty.
 #
-# Secrets passed as env vars (provider API key, GITHUB_TOKEN, DRONE_TOKEN, ...)
+# Secrets passed as env vars (provider API key, GITHUB_TOKEN, DRONE_TOKEN,
+# WOODPECKER_TOKEN, ...)
 # are moved by the entrypoint into 0600 files under ~/.config and removed from
 # the environment before opencode starts. See scripts/docker-entrypoint.sh.
 

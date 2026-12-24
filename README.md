@@ -12,7 +12,7 @@ development toolchain, published to GitHub Container Registry together with a He
 
 - Debian `stable-slim`, non-root user `dev` (uid 1000) with passwordless `sudo`
 - `build-essential`, cmake, pkg-config, libssl-dev, git, git-lfs, ripgrep, fd, fzf, jq
-- GitHub CLI (`gh`), Drone CI CLI (`drone`), Docker CLI with buildx and compose
+- GitHub CLI (`gh`), Drone CI CLI (`drone`), Woodpecker CI CLI (`woodpecker-cli`), Docker CLI with buildx and compose
 - Helm, Argo CD CLI (`argocd`), Scaleway CLI (`scw`)
 - Python 3 with `uv` and `uvx`
 - Go (latest stable at build time)
@@ -63,6 +63,7 @@ file.
 | `GITHUB_TOKEN` (or `GH_TOKEN`)   |                  | GitHub token for HTTPS clone/push and the `gh` CLI                   |
 | `GIT_SSH_KEY_FILE`               |                  | Path to a mounted private key for SSH remotes                        |
 | `DRONE_SERVER` / `DRONE_TOKEN`   |                  | Drone CI server URL and personal token, read by the `drone` CLI      |
+| `WOODPECKER_SERVER` / `WOODPECKER_TOKEN` |          | Woodpecker CI server URL and personal token, read by `woodpecker-cli` |
 | `SSH_AUTHORIZED_KEYS`            |                  | Public keys (one per line); when set, an sshd starts (see below)     |
 | `SSH_AUTHORIZED_KEYS_FILE`       |                  | Same, from a file such as a mounted secret                           |
 | `SSH_SERVER_PORT`                | `2222`           | sshd listen port                                                     |
@@ -82,6 +83,7 @@ from the environment before `opencode serve` starts:
 | `OPENROUTER_API_KEY` (or `<PROVIDER>_API_KEY`) | `~/.config/workstation/secrets/<NAME>` (0600), referenced from `opencode.json` as `{file:...}` | opencode |
 | `GITHUB_TOKEN` / `GH_TOKEN`  | `~/.config/workstation/secrets/github_token` (0600) and `gh auth login --with-token` | git (credential helper), `gh` |
 | `DRONE_SERVER` / `DRONE_TOKEN` | `~/.config/drone/env` (0600), loaded by the `drone` wrapper only for the duration of a drone command | `drone` |
+| `WOODPECKER_SERVER` / `WOODPECKER_TOKEN` | `~/.config/woodpecker/env` (0600), loaded by the `woodpecker-cli` wrapper the same way | `woodpecker-cli` |
 | `OPENCODE_SERVER_PASSWORD`   | stays in the environment: opencode reads it from there               | opencode                         |
 
 After that the entrypoint also unsets:
@@ -281,7 +283,8 @@ kubectl -n opencode create secret generic opencode \
   --from-literal=OPENROUTER_API_KEY=sk-or-... \
   --from-literal=GITHUB_TOKEN=github_pat_... \
   --from-literal=OPENCODE_SERVER_PASSWORD=change-me \
-  --from-literal=DRONE_TOKEN=...
+  --from-literal=DRONE_TOKEN=... \
+  --from-literal=WOODPECKER_TOKEN=...
 
 helm upgrade --install opencode oci://ghcr.io/f-hj/charts/opencode \
   --namespace opencode \
@@ -307,8 +310,10 @@ git:
   userEmail: you@example.com
 drone:
   server: https://drone.example.com
+woodpecker:
+  server: https://woodpecker.example.com
 secrets:
-  existingSecret: opencode        # keys: OPENROUTER_API_KEY, GITHUB_TOKEN, OPENCODE_SERVER_PASSWORD, DRONE_TOKEN
+  existingSecret: opencode        # keys: OPENROUTER_API_KEY, GITHUB_TOKEN, OPENCODE_SERVER_PASSWORD, DRONE_TOKEN, WOODPECKER_TOKEN
 ssh:
   existingSecret: opencode-ssh    # optional, key id_ed25519
 persistence:
@@ -348,6 +353,7 @@ secrets:                       # main Secret: provider key, tokens, password
   githubToken: github_pat_...
   serverPassword: change-me
   droneToken: ...
+  woodpeckerToken: ...
   extra:
     DD_API_KEY: ...
     DD_APPLICATION_KEY: ...
@@ -376,6 +382,8 @@ git:
   userEmail: you@example.com
 drone:
   server: https://drone.example.com
+woodpecker:
+  server: https://woodpecker.example.com
 ingress:
   enabled: true
   className: nginx
@@ -386,7 +394,7 @@ ingress:
 ```
 
 Secrets created by the chart: `<release>-opencode` (env for opencode, git, gh,
-drone, MCP), `<release>-opencode-registry` (image pull),
+drone, woodpecker, MCP), `<release>-opencode-registry` (image pull),
 `<release>-opencode-git-ssh` (git SSH key). Each has an `existingSecret`
 counterpart if you would rather manage it elsewhere.
 
@@ -394,7 +402,7 @@ Chart notes:
 
 - Two `ReadWriteOnce` PVCs are created: `/workspace` (repositories) and
   `/home/dev` (the whole home: opencode sessions and auth, Go module cache,
-  npm/yarn/uv caches, `gh` and `drone` config, shell history). The Deployment
+  npm/yarn/uv caches, `gh`, `drone` and `woodpecker-cli` config, shell history). The Deployment
   uses the `Recreate` strategy for that reason. When the home volume starts
   empty the entrypoint seeds dotfiles from `/etc/skel`.
 - `config.enabled=true` mounts `config.content` as `opencode.json` and disables
@@ -433,6 +441,7 @@ Dockerfile                          image definition
 scripts/docker-entrypoint.sh        secrets to files, config generation, git/GitHub setup, env scrub, opencode serve
 scripts/git-credential-github-file  git credential helper reading the stored GitHub token
 scripts/drone-wrapper               drone CLI wrapper loading DRONE_SERVER/DRONE_TOKEN from a file
+scripts/woodpecker-wrapper          same for woodpecker-cli (WOODPECKER_SERVER/WOODPECKER_TOKEN)
 charts/opencode/                    Helm chart
 .github/workflows/release.yml       build, push image (amd64+arm64) and chart to GHCR
 ```

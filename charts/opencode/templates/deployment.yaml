@@ -120,6 +120,10 @@ spec:
             - name: DRONE_SERVER
               value: {{ . | quote }}
             {{- end }}
+            {{- with .Values.woodpecker.server }}
+            - name: WOODPECKER_SERVER
+              value: {{ . | quote }}
+            {{- end }}
             {{- if .Values.docker.enabled }}
             - name: DOCKER_HOST
               value: unix:///run/docker/docker.sock

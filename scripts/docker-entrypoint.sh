@@ -41,6 +41,7 @@
 #   GIT_SSH_KNOWN_HOSTS_SCAN       "false" to skip ssh-keyscan of github.com
 #
 #   DRONE_SERVER / DRONE_TOKEN     Drone CI; stored for the drone wrapper, then unset
+#   WOODPECKER_SERVER / WOODPECKER_TOKEN  Woodpecker CI; same, for the woodpecker-cli wrapper
 #
 #   SSH_AUTHORIZED_KEYS            public keys (one per line) allowed to ssh in as the
 #                                  container user; starts an unprivileged sshd when set
@@ -167,7 +168,7 @@ fi
 CONSUMED_VARS+=(OPENCODE_CONFIG_JSON OPENCODE_EXTRA_CONFIG_JSON OPENCODE_CONFIG_KEEP OPENCODE_CONFIG_FORCE OPENCODE_PROVIDER_API_KEY_ENV OPENCODE_PROVIDER_BASE_URL)
 
 # ---------------------------------------------------------------------------
-# 3. git / GitHub / Drone
+# 3. git / GitHub / Drone / Woodpecker
 # ---------------------------------------------------------------------------
 if [[ -n "${GIT_USER_NAME:-}" ]]; then
   git config --global user.name "${GIT_USER_NAME}"
@@ -238,6 +239,18 @@ if [[ -n "${DRONE_TOKEN:-}${DRONE_SERVER:-}" ]]; then
     true
   } > "${XDG_CONFIG_HOME}/drone/env")
   CONSUMED_VARS+=(DRONE_SERVER DRONE_TOKEN)
+fi
+
+# Woodpecker CLI: /usr/local/bin/woodpecker-cli is a wrapper that sources this file.
+if [[ -n "${WOODPECKER_TOKEN:-}${WOODPECKER_SERVER:-}" ]]; then
+  log "storing Woodpecker settings for the woodpecker-cli wrapper"
+  install -d -m 0700 "${XDG_CONFIG_HOME}/woodpecker"
+  (umask 077; {
+    [[ -n "${WOODPECKER_SERVER:-}" ]] && printf 'export WOODPECKER_SERVER=%q\n' "${WOODPECKER_SERVER}"
+    [[ -n "${WOODPECKER_TOKEN:-}"  ]] && printf 'export WOODPECKER_TOKEN=%q\n'  "${WOODPECKER_TOKEN}"
+    true
+  } > "${XDG_CONFIG_HOME}/woodpecker/env")
+  CONSUMED_VARS+=(WOODPECKER_SERVER WOODPECKER_TOKEN)
 fi
 
 # ---------------------------------------------------------------------------
