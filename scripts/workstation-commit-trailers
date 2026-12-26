@@ -1,0 +1,172 @@
+#!/usr/bin/python3 -I
+"""Git hook: stamp commits made from an opencode agent shell.
+
+    AI-Implementer: anthropic/claude-sonnet-4.5/high
+    AI-Harness: opencode/v2.6.7
+
+Registered in /etc/gitconfig (see Dockerfile) for two events:
+  prepare-commit-msg  not skipped by `git commit --no-verify`
+  commit-msg          runs after the editor, so edits cannot drop the trailers
+
+The values come from opencode's own binary and database, never from the
+message: AI-Implementer and AI-Harness trailers already in it are replaced. Commits made outside
+an agent shell are left alone. A value that cannot be read is recorded as
+"unknown" so that an opencode schema change does not block commits.
+"""
+import os
+import pwd
+import re
+import sqlite3
+import subprocess
+import sys
+
+GIT = "/usr/local/bin/git"
+OPENCODE = "/usr/local/bin/opencode"
+# From the password database rather than $HOME, which the agent controls.
+DB = os.path.join(
+    pwd.getpwuid(os.getuid()).pw_dir, ".local/share/opencode/opencode.db"
+)
+SESSION_VAR = b"OPENCODE_SESSION_ID="
+OWN_TRAILER = re.compile(rb"^AI-(Implementer|Harness)[ \t]*:", re.IGNORECASE)
+GIT_OPTIONS_WITH_VALUE = {
+    "-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix",
+    "--config-env", "--attr-source",
+}
+
+
+def read_proc(pid, name):
+    try:
+        with open(f"/proc/{pid}/{name}", "rb") as f:
+            return f.read()
+    except OSError:
+        return b""
+
+
+def ancestors():
+    """Yield parent pids, stopping at the opencode process that owns the shell."""
+    pid = os.getppid()
+    while pid > 1:
+        if read_proc(pid, "comm").startswith(b"opencode"):
+            return
+        yield pid
+        # Split after ")" because the command name may contain spaces.
+        stat = read_proc(pid, "stat").rpartition(b")")[2].split()
+        if len(stat) < 2:
+            return
+        pid = int(stat[1])
+
+
+def find_session(pids):
+    """Session ID of the agent shell, or None outside opencode.
+
+    /proc/<pid>/environ is the environment a process started with, so the
+    outermost shell still has the real ID after `unset` or an override.
+    """
+    session = os.environb.get(SESSION_VAR[:-1])
+    for pid in pids:
+        for entry in read_proc(pid, "environ").split(b"\0"):
+            if entry.startswith(SESSION_VAR):
+                session = entry[len(SESSION_VAR):]
+    return None if session is None else session.decode(errors="replace")
+
+
+def git_subcommand(pids):
+    """Subcommand of the git process that runs this hook."""
+    for pid in pids:
+        argv = read_proc(pid, "cmdline").decode(errors="replace").split("\0")
+        if os.path.basename(argv[0]) != "git":
+            continue
+        args = iter(argv[1:])
+        for arg in args:
+            if arg in GIT_OPTIONS_WITH_VALUE:
+                next(args, None)
+            elif not arg.startswith("-"):
+                return arg
+        return None
+    return None
+
+
+def opencode_version():
+    out = subprocess.run(
+        [OPENCODE, "--version"], capture_output=True, text=True, timeout=15, check=True
+    ).stdout
+    return "v" + re.search(r"\d+\.\d+\.\S+", out).group()
+
+
+def implementer(provider, model, variant):
+    """Format as <provider>/<model>/<effort>.
+
+    Gateways such as OpenRouter put the vendor in the model ID, which names the
+    model family better than the gateway does. Versions go last and dotted:
+    claude-opus-5-5 -> claude-opus-5.5, gpt-6.2-sol -> gpt-sol-6.2.
+    """
+    *vendor, name = model.lower().split("/")
+    if vendor:
+        provider = vendor[-1]
+    parts = [
+        part for part in name.partition(":")[0].split("-")
+        if part != "latest" and not re.fullmatch(r"\d{8}", part)
+    ]
+    version = [part for part in parts if re.fullmatch(r"\d+(\.\d+)*", part)]
+    words = [part for part in parts if part not in version]
+    name = "-".join(words + ([".".join(version)] if version else []))
+    effort = variant if variant and variant != "default" else "unknown"
+    return f"{provider}/{name}/{effort}".lower()
+
+
+def session_implementer(session):
+    """Model of the latest assistant message, i.e. the one making this commit."""
+    db = sqlite3.connect(f"file:{DB}?mode=ro", uri=True, timeout=5)
+    try:
+        row = db.execute(
+            """SELECT data ->> '$.model.providerID', data ->> '$.model.id',
+                      data ->> '$.model.variant'
+               FROM session_message WHERE session_id = ? AND type = 'assistant'
+               ORDER BY seq DESC LIMIT 1""",
+            (session,),
+        ).fetchone()
+    finally:
+        db.close()
+    if row is None:
+        raise LookupError(f"no assistant message in session {session}")
+    return implementer(*row)
+
+
+def value_or(fallback, read, *args):
+    try:
+        return read(*args)
+    except Exception as error:
+        print(f"commit-trailers: {read.__name__}: {error!r}", file=sys.stderr)
+        return fallback
+
+
+def main():
+    message_file = sys.argv[1]
+    pids = list(ancestors())
+    session = find_session(pids)
+    if session is None:
+        return
+    # Replayed commits keep the trailers (or absence of trailers) they had.
+    if git_subcommand(pids) in ("rebase", "cherry-pick"):
+        return
+
+    trailers = [
+        "AI-Implementer: "
+        + value_or("unknown/unknown/unknown", session_implementer, session),
+        "AI-Harness: opencode/" + value_or("unknown", opencode_version),
+    ]
+    with open(message_file, "rb") as f:
+        lines = f.readlines()
+    with open(message_file, "wb") as f:
+        f.writelines(line for line in lines if not OWN_TRAILER.match(line))
+    subprocess.run(
+        [GIT, "interpret-trailers", "--in-place", "--no-divider",
+         "--where", "end", "--if-exists", "add", "--if-missing", "add",
+         *(arg for trailer in trailers for arg in ("--trailer", trailer)),
+         message_file],
+        check=True,
+    )
+
+
+if __name__ == "__main__":
+    main()

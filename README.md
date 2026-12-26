@@ -110,6 +110,38 @@ keeps secrets out of casual `env` dumps and out of inherited environments; it is
 not a sandbox. The files live on the home PVC, so they persist across restarts
 and are refreshed from the environment on every start.
 
+## Commit trailers
+
+Every commit made from an opencode agent shell names the model that wrote it and the
+tool that ran it:
+
+```
+AI-Implementer: anthropic/claude-sonnet-4.5/high
+AI-Harness: opencode/v2.6.7
+```
+
+A git hook (`scripts/workstation-commit-trailers`, registered in `/etc/gitconfig`)
+writes them. It finds the session through the `OPENCODE_SESSION_ID` opencode sets in
+agent shells, then reads the values from opencode's binary and database. The model is
+not involved, and trailers of the same name it writes itself are replaced.
+
+- **`AI-Implementer`** is `<provider>/<model>/<effort>`. Behind a gateway such as
+  OpenRouter, the provider is the model's vendor. Effort is the opencode model variant.
+- **`unknown`** stands for any part that could not be read, for example when no variant
+  is selected, or after an opencode release changed its database schema. The commit
+  still goes through.
+- **Not stamped:** commits made outside an agent shell (ssh), and commits replayed by
+  `git rebase` or `git cherry-pick`, which keep the trailers they had.
+
+`--no-verify`, a repository's `core.hooksPath` (husky), unsetting the session variable
+and editing the message do not avoid the trailers. This is not a security boundary: the
+agent runs as the same user with passwordless `sudo`, so it can still turn the hook off
+on purpose (`git -c hook.commit-trailers.enabled=false`, `GIT_CONFIG_NOSYSTEM=1`) or
+create commits through the GitHub API. To enforce the trailers, also check for them on
+the server, in a required CI job or a GitHub ruleset.
+
+The hook needs git 2.54+, so the image builds its own (`--build-arg GIT_VERSION=2.56.1`).
+
 ## MCP servers and other extra configuration
 
 `opencode.extraConfig` (env: `OPENCODE_EXTRA_CONFIG_JSON`) is deep-merged into
@@ -439,6 +471,7 @@ Chart notes:
 ```
 Dockerfile                          image definition
 scripts/docker-entrypoint.sh        secrets to files, config generation, git/GitHub setup, env scrub, opencode serve
+scripts/workstation-commit-trailers git hook stamping agent commits with the model and opencode version
 scripts/git-credential-github-file  git credential helper reading the stored GitHub token
 scripts/drone-wrapper               drone CLI wrapper loading DRONE_SERVER/DRONE_TOKEN from a file
 scripts/woodpecker-wrapper          same for woodpecker-cli (WOODPECKER_SERVER/WOODPECKER_TOKEN)
