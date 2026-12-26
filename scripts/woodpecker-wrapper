@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Wrapper for the Woodpecker CLI. The real binary lives in /usr/local/libexec/woodpecker-cli.
+#
+# docker-entrypoint.sh stores WOODPECKER_SERVER / WOODPECKER_TOKEN in
+# $XDG_CONFIG_HOME/woodpecker/env (mode 0600) and removes them from the environment,
+# so the agent's shell does not carry the token around. This wrapper loads them
+# only for the duration of a woodpecker-cli command. Values already present in the
+# environment take precedence.
+set -euo pipefail
+
+env_file="${XDG_CONFIG_HOME:-${HOME}/.config}/woodpecker/env"
+if [[ -r "${env_file}" ]]; then
+  _server="${WOODPECKER_SERVER:-}"
+  _token="${WOODPECKER_TOKEN:-}"
+  # shellcheck disable=SC1090
+  source "${env_file}"
+  [[ -n "${_server}" ]] && export WOODPECKER_SERVER="${_server}"
+  [[ -n "${_token}"  ]] && export WOODPECKER_TOKEN="${_token}"
+fi
+
+# Self-update cannot write to the root-owned binary.
+export WOODPECKER_DISABLE_UPDATE_CHECK="${WOODPECKER_DISABLE_UPDATE_CHECK:-true}"
+
+exec /usr/local/libexec/woodpecker-cli "$@"

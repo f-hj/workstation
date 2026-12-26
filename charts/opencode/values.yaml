@@ -102,6 +102,10 @@ git:
 drone:
   server: ""
 
+# Woodpecker CI CLI. The token comes from secrets.woodpeckerToken (WOODPECKER_TOKEN).
+woodpecker:
+  server: ""
+
 # ---------------------------------------------------------------------------
 # Docker: a privileged docker:dind sidecar; the workstation gets the CLI,
 # buildx and compose and talks to it over a Unix socket shared inside the pod
@@ -169,6 +173,7 @@ ssh:
 #   GITHUB_TOKEN
 #   OPENCODE_SERVER_PASSWORD
 #   DRONE_TOKEN
+#   WOODPECKER_TOKEN
 #   plus anything referenced by opencode.secretFiles / opencode.keepEnv
 secrets:
   create: true
@@ -177,6 +182,7 @@ secrets:
   githubToken: ""
   serverPassword: ""
   droneToken: ""
+  woodpeckerToken: ""
   # Any additional key/value pairs to put in the generated Secret and expose
   # as env (e.g. DD_API_KEY: "..." for the Datadog MCP example above).
   extra: {}
@@ -201,7 +207,7 @@ persistence:
     mountPath: /workspace
   home:
     # The whole /home/dev: opencode sessions and auth, Go module cache,
-    # npm/yarn/uv caches, gh and drone config, shell history.
+    # npm/yarn/uv caches, gh, drone and woodpecker config, shell history.
     # The entrypoint seeds dotfiles from /etc/skel when the volume is empty.
     enabled: true
     existingClaim: ""
