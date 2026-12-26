@@ -11,7 +11,7 @@ development toolchain, published to GitHub Container Registry together with a He
 ## What is inside the image
 
 - Debian `stable-slim`, non-root user `dev` (uid 1000) with passwordless `sudo`
-- `build-essential`, cmake, pkg-config, libssl-dev, git (2.54+, built from source), git-lfs, ripgrep, fd, fzf, jq
+- `build-essential`, cmake, pkg-config, libssl-dev, git, git-lfs, ripgrep, fd, fzf, jq
 - GitHub CLI (`gh`), Drone CI CLI (`drone`), Docker CLI with buildx and compose
 - Helm, Argo CD CLI (`argocd`), Scaleway CLI (`scw`)
 - Python 3 with `uv` and `uvx`
@@ -110,26 +110,26 @@ and are refreshed from the environment on every start.
 
 ## Commit trailers
 
-Every commit made from an opencode agent shell gets three trailers:
+Every commit made from an opencode agent shell names the model that wrote it and the
+tool that ran it:
 
 ```
-Opencode-Version: 2.6.7
-Opencode-Model: openrouter/anthropic/claude-sonnet-4.5
-Opencode-Cost: 0.1350 USD
+AI-Implementer: anthropic/claude-sonnet-4.5/high
+AI-Harness: opencode/v2.6.7
 ```
 
 A git hook (`scripts/workstation-commit-trailers`, registered in `/etc/gitconfig`)
 writes them. It finds the session through the `OPENCODE_SESSION_ID` opencode sets in
 agent shells, then reads the values from opencode's binary and database. The model is
-not involved, and `Opencode-*` trailers it writes itself are replaced.
+not involved, and trailers of the same name it writes itself are replaced.
 
-- **Cost** is the session's running total, subagents included, when the commit is made.
-  It leaves out the step that runs `git commit`, which opencode records afterwards. Do
-  not add up commits of one session: each total includes the previous ones.
+- **`AI-Implementer`** is `<provider>/<model>/<effort>`. Behind a gateway such as
+  OpenRouter, the provider is the model's vendor. Effort is the opencode model variant.
+- **`unknown`** stands for any part that could not be read, for example when no variant
+  is selected, or after an opencode release changed its database schema. The commit
+  still goes through.
 - **Not stamped:** commits made outside an agent shell (ssh), and commits replayed by
   `git rebase` or `git cherry-pick`, which keep the trailers they had.
-- **`unknown`** means the value could not be read, for example after an opencode
-  release changed its database schema. The commit still goes through.
 
 `--no-verify`, a repository's `core.hooksPath` (husky), unsetting the session variable
 and editing the message do not avoid the trailers. This is not a security boundary: the
@@ -463,9 +463,9 @@ Chart notes:
 ```
 Dockerfile                          image definition
 scripts/docker-entrypoint.sh        secrets to files, config generation, git/GitHub setup, env scrub, opencode serve
+scripts/workstation-commit-trailers git hook stamping agent commits with the model and opencode version
 scripts/git-credential-github-file  git credential helper reading the stored GitHub token
 scripts/drone-wrapper               drone CLI wrapper loading DRONE_SERVER/DRONE_TOKEN from a file
-scripts/workstation-commit-trailers git hook stamping agent commits with opencode version, model and cost
 charts/opencode/                    Helm chart
 .github/workflows/release.yml       build, push image (amd64+arm64) and chart to GHCR
 ```

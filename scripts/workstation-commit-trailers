@@ -1,16 +1,15 @@
 #!/usr/bin/python3 -I
 """Git hook: stamp commits made from an opencode agent shell.
 
-    Opencode-Version: 2.6.7
-    Opencode-Model: openrouter/anthropic/claude-sonnet-4.5
-    Opencode-Cost: 0.1350 USD
+    AI-Implementer: anthropic/claude-sonnet-4.5/high
+    AI-Harness: opencode/v2.6.7
 
 Registered in /etc/gitconfig (see Dockerfile) for two events:
   prepare-commit-msg  not skipped by `git commit --no-verify`
   commit-msg          runs after the editor, so edits cannot drop the trailers
 
 The values come from opencode's own binary and database, never from the
-message: Opencode-* trailers already in it are replaced. Commits made outside
+message: AI-Implementer and AI-Harness trailers already in it are replaced. Commits made outside
 an agent shell are left alone. A value that cannot be read is recorded as
 "unknown" so that an opencode schema change does not block commits.
 """
@@ -28,7 +27,7 @@ DB = os.path.join(
     pwd.getpwuid(os.getuid()).pw_dir, ".local/share/opencode/opencode.db"
 )
 SESSION_VAR = b"OPENCODE_SESSION_ID="
-OWN_TRAILER = re.compile(rb"^Opencode-(Version|Model|Cost)[ \t]*:", re.IGNORECASE)
+OWN_TRAILER = re.compile(rb"^AI-(Implementer|Harness)[ \t]*:", re.IGNORECASE)
 GIT_OPTIONS_WITH_VALUE = {
     "-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix",
     "--config-env", "--attr-source",
@@ -91,52 +90,54 @@ def opencode_version():
     out = subprocess.run(
         [OPENCODE, "--version"], capture_output=True, text=True, timeout=15, check=True
     ).stdout
-    return re.search(r"\d+\.\d+\.\S+", out).group()
+    return "v" + re.search(r"\d+\.\d+\.\S+", out).group()
 
 
-def query(sql, session):
+def implementer(provider, model, variant):
+    """Format as <provider>/<model>/<effort>.
+
+    Gateways such as OpenRouter put the vendor in the model ID, which names the
+    model family better than the gateway does. Versions go last and dotted:
+    claude-opus-5-5 -> claude-opus-5.5, gpt-6.2-sol -> gpt-sol-6.2.
+    """
+    *vendor, name = model.lower().split("/")
+    if vendor:
+        provider = vendor[-1]
+    parts = [
+        part for part in name.partition(":")[0].split("-")
+        if part != "latest" and not re.fullmatch(r"\d{8}", part)
+    ]
+    version = [part for part in parts if re.fullmatch(r"\d+(\.\d+)*", part)]
+    words = [part for part in parts if part not in version]
+    name = "-".join(words + ([".".join(version)] if version else []))
+    effort = variant if variant and variant != "default" else "unknown"
+    return f"{provider}/{name}/{effort}".lower()
+
+
+def session_implementer(session):
+    """Model of the latest assistant message, i.e. the one making this commit."""
     db = sqlite3.connect(f"file:{DB}?mode=ro", uri=True, timeout=5)
     try:
-        return db.execute(sql, (session,)).fetchone()
+        row = db.execute(
+            """SELECT data ->> '$.model.providerID', data ->> '$.model.id',
+                      data ->> '$.model.variant'
+               FROM session_message WHERE session_id = ? AND type = 'assistant'
+               ORDER BY seq DESC LIMIT 1""",
+            (session,),
+        ).fetchone()
     finally:
         db.close()
+    if row is None:
+        raise LookupError(f"no assistant message in session {session}")
+    return implementer(*row)
 
 
-def session_model(session):
-    """Model of the latest assistant message, i.e. the one making this commit."""
-    provider, model, variant = query(
-        """SELECT data ->> '$.model.providerID', data ->> '$.model.id',
-                  data ->> '$.model.variant'
-           FROM session_message WHERE session_id = ? AND type = 'assistant'
-           ORDER BY seq DESC LIMIT 1""",
-        session,
-    )
-    suffix = f"#{variant}" if variant and variant != "default" else ""
-    return f"{provider}/{model}{suffix}"
-
-
-def session_cost(session):
-    """Spend so far of the whole session tree: the root and all its subagents."""
-    (cost,) = query(
-        """WITH RECURSIVE
-             up(id, parent_id) AS (
-               SELECT id, parent_id FROM session_v2 WHERE id = ?
-               UNION SELECT s.id, s.parent_id FROM session_v2 s JOIN up ON s.id = up.parent_id),
-             tree(id, cost) AS (
-               SELECT s.id, s.cost FROM session_v2 s JOIN up USING (id) WHERE up.parent_id IS NULL
-               UNION SELECT s.id, s.cost FROM session_v2 s JOIN tree ON s.parent_id = tree.id)
-           SELECT sum(cost) FROM tree""",
-        session,
-    )
-    return f"{cost:.4f} USD"
-
-
-def or_unknown(read, *args):
+def value_or(fallback, read, *args):
     try:
         return read(*args)
     except Exception as error:
         print(f"commit-trailers: {read.__name__}: {error!r}", file=sys.stderr)
-        return "unknown"
+        return fallback
 
 
 def main():
@@ -150,9 +151,9 @@ def main():
         return
 
     trailers = [
-        f"Opencode-Version: {or_unknown(opencode_version)}",
-        f"Opencode-Model: {or_unknown(session_model, session)}",
-        f"Opencode-Cost: {or_unknown(session_cost, session)}",
+        "AI-Implementer: "
+        + value_or("unknown/unknown/unknown", session_implementer, session),
+        "AI-Harness: opencode/" + value_or("unknown", opencode_version),
     ]
     with open(message_file, "rb") as f:
         lines = f.readlines()

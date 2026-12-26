@@ -257,6 +257,19 @@ RUN set -eux; \
     scw version
 
 # ---------------------------------------------------------------------------
+# Commit trailers: model and opencode version on every agent commit
+# ---------------------------------------------------------------------------
+COPY --from=git-build /out/usr/local/ /usr/local/
+COPY --chmod=0755 scripts/workstation-commit-trailers /usr/local/bin/workstation-commit-trailers
+RUN set -eux; \
+    # Debian's git ignores the hook config, so /usr/bin/git must not run it.
+    dpkg-divert --local --rename --divert /usr/bin/git.distrib --add /usr/bin/git; \
+    ln -s /usr/local/bin/git /usr/bin/git; \
+    git config --system hook.commit-trailers.command /usr/local/bin/workstation-commit-trailers; \
+    git config --system --add hook.commit-trailers.event prepare-commit-msg; \
+    git config --system --add hook.commit-trailers.event commit-msg
+
+# ---------------------------------------------------------------------------
 # Non-root user, directories, entrypoint
 # ---------------------------------------------------------------------------
 RUN set -eux; \
@@ -276,19 +289,6 @@ COPY --chmod=0755 scripts/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.
 COPY --chmod=0755 scripts/git-credential-github-file /usr/local/bin/git-credential-github-file
 COPY --chmod=0755 scripts/drone-wrapper /usr/local/bin/drone
 
-# ---------------------------------------------------------------------------
-# Commit trailers: opencode version, model and cost on every agent commit
-# ---------------------------------------------------------------------------
-COPY --from=git-build /out/usr/local/ /usr/local/
-COPY --chmod=0755 scripts/workstation-commit-trailers /usr/local/bin/workstation-commit-trailers
-RUN set -eux; \
-    # Debian's git ignores the hook config, so /usr/bin/git must not run it.
-    dpkg-divert --local --rename --divert /usr/bin/git.distrib --add /usr/bin/git; \
-    ln -s /usr/local/bin/git /usr/bin/git; \
-    git config --system hook.commit-trailers.command /usr/local/bin/workstation-commit-trailers; \
-    git config --system --add hook.commit-trailers.event prepare-commit-msg; \
-    git config --system --add hook.commit-trailers.event commit-msg
-
 USER ${USERNAME}
 WORKDIR /workspace
 
@@ -298,7 +298,7 @@ RUN set -eux; \
     git init -q "${repo}"; \
     OPENCODE_SESSION_ID=ses_build git -C "${repo}" -c user.name=build -c user.email=build@localhost \
         commit -q --no-verify --allow-empty -m test; \
-    git -C "${repo}" log -1 --format=%B | tee /dev/stderr | grep -E '^Opencode-Version: 2\.'; \
+    git -C "${repo}" log -1 --format=%B | tee /dev/stderr | grep -E '^AI-Harness: opencode/v2\.'; \
     rm -rf "${repo}"
 
 ENV HOME=/home/${USERNAME} \
