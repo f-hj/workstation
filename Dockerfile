@@ -3,6 +3,7 @@
 # OpenCode server workstation
 #   - Debian stable (slim)
 #   - build-essential, git, gh, ripgrep and friends
+#   - ffmpeg (deb-multimedia)
 #   - Go (latest stable), Node.js (latest) + yarn
 #   - git 2.54+ built from source, for the commit trailer hook
 #   - opencode v2 (https://opencode.ai/v2) running as an HTTP server
@@ -111,6 +112,32 @@ RUN set -eux; \
     # drop the package-generated system host keys.
     rm -f /etc/ssh/ssh_host_*; \
     mkdir -p /run/sshd; \
+    apt-get clean; \
+    rm -rf /var/lib/apt/lists/*
+
+# ---------------------------------------------------------------------------
+# ffmpeg from deb-multimedia (https://www.deb-multimedia.org), with non-free codecs.
+# Bump DMO_KEYRING_VERSION and DMO_KEYRING_SHA256 together.
+# ---------------------------------------------------------------------------
+ARG DMO_KEYRING_VERSION=2024.9.1
+ARG DMO_KEYRING_SHA256=8dc6cbb266c701cfe58bd1d2eb9fe2245a1d6341c7110cfbfe3a5a975dcf97ca
+RUN set -eux; \
+    DEB="deb-multimedia-keyring_${DMO_KEYRING_VERSION}_all.deb"; \
+    curl -fsSL "https://www.deb-multimedia.org/pool/main/d/deb-multimedia-keyring/${DEB}" -o "/tmp/${DEB}"; \
+    echo "${DMO_KEYRING_SHA256}  /tmp/${DEB}" | sha256sum -c -; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends "/tmp/${DEB}"; \
+    rm -f "/tmp/${DEB}"; \
+    printf '%s\n' \
+        'Types: deb' \
+        'URIs: https://www.deb-multimedia.org' \
+        "Suites: $(. /etc/os-release && echo "${VERSION_CODENAME}")" \
+        'Components: main non-free' \
+        'Signed-By: /usr/share/keyrings/deb-multimedia-keyring.pgp' \
+        > /etc/apt/sources.list.d/dmo.sources; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends ffmpeg; \
+    ffmpeg -hide_banner -version | head -n1; \
     apt-get clean; \
     rm -rf /var/lib/apt/lists/*
 
