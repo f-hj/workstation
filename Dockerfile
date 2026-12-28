@@ -125,7 +125,8 @@ RUN set -eux; \
     DEB="deb-multimedia-keyring_${DMO_KEYRING_VERSION}_all.deb"; \
     curl -fsSL "https://www.deb-multimedia.org/pool/main/d/deb-multimedia-keyring/${DEB}" -o "/tmp/${DEB}"; \
     echo "${DMO_KEYRING_SHA256}  /tmp/${DEB}" | sha256sum -c -; \
-    dpkg -i "/tmp/${DEB}"; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends "/tmp/${DEB}"; \
     rm -f "/tmp/${DEB}"; \
     printf '%s\n' \
         'Types: deb' \
